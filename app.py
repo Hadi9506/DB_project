@@ -8,7 +8,8 @@ from PyQt6.QtWidgets import (
 import db
 from ui.auth import FirstRunSetupDialog, LoginDialog
 from ui.cashier import CashierOrdersTab, CashierPOSTab
-from ui.customer import CustomerGameTab, CustomerOrderTab
+from ui.chef import ChefKitchenTab
+from ui.customer import CustomerGameTab, CustomerOrdersTab, CustomerOrderTab
 from ui.manager import (
     KitchenTab, ManagerGameDealsTab, ManagerOrdersTab, MenuTab, UsersTab
 )
@@ -52,15 +53,19 @@ class MainWindow(QMainWindow):
         if role == "Customer":
             self.active_screens = [
                 CustomerOrderTab(user_session["id"], self.refresh_all),
-                CustomerGameTab(user_session["id"]),
+                CustomerOrdersTab(user_session["id"]),
+                CustomerGameTab(user_session["id"], self.refresh_all),
             ]
-            names = ["Order Food", "Game & Rewards"]
+            names = ["Order Food", "My Orders", "Game & Rewards"]
         elif role == "Cashier":
             self.active_screens = [
                 CashierOrdersTab(self.refresh_all),
                 CashierPOSTab(user_session, self.refresh_all),
             ]
             names = ["Orders", "Counter POS"]
+        elif role == "Chef":
+            self.active_screens = [ChefKitchenTab()]
+            names = ["Kitchen"]
         else:
             self.active_screens = [
                 KitchenTab(),

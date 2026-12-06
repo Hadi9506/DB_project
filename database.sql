@@ -1,5 +1,5 @@
 PRAGMA foreign_keys = ON;
-PRAGMA user_version = 2;   -- schema version checked by db.ensure_db()
+PRAGMA user_version = 3;   -- schema version checked by db.ensure_db()
 
 CREATE TABLE PlayerTier (
     TierID INTEGER PRIMARY KEY,
@@ -67,6 +67,7 @@ CREATE TABLE PromoDeal (
 CREATE TABLE GameSession (
     SessionID TEXT PRIMARY KEY,
     CustomerID TEXT NOT NULL REFERENCES Customer(CustomerID) ON DELETE RESTRICT,
+    GameName TEXT NOT NULL DEFAULT 'Bucket List',
     PlayedAt TEXT NOT NULL,
     TotalShots INTEGER NOT NULL,
     TargetsHit INTEGER NOT NULL,

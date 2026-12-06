@@ -166,7 +166,7 @@ class LoginDialog(QDialog):
         f = QFormLayout(box)
         f.setSpacing(10)
         self.role = QComboBox()
-        self.role.addItems(["Customer", "Cashier", "Restaurant Manager"])
+        self.role.addItems(["Customer", "Cashier", "Chef", "Restaurant Manager"])
         self.ident = QLineEdit()
         self.ident.setPlaceholderText("User ID or email")
         self.pw = QLineEdit()

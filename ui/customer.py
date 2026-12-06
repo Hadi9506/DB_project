@@ -1,10 +1,12 @@
+from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import (
     QComboBox, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
     QMessageBox, QProgressBar, QSpinBox, QTableWidget, QVBoxLayout, QWidget
 )
 
 import db
-from ui.theme import fill_table, make_button, make_label, money
+from ui.games import BucketListDialog, StandntDialog
+from ui.theme import color_table_row, fill_table, make_button, make_label, money
 from ui.widgets import CartCheckoutWidget, OptionsPanel, make_cart_line
 
 
@@ -143,11 +145,12 @@ class CustomerOrderTab(QWidget):
 
 
 class CustomerGameTab(QWidget):
-    """Customer's rank progress, vouchers, and game session history."""
+    """Customer's rank progress, playable mini-games, vouchers, and game history."""
 
-    def __init__(self, customer_id):
+    def __init__(self, customer_id, on_game_finished=None):
         super().__init__()
         self.customer_id = customer_id
+        self.on_game_finished = on_game_finished
 
         lay = QVBoxLayout(self)
         lay.setSpacing(10)
@@ -156,21 +159,22 @@ class CustomerGameTab(QWidget):
         top = QGroupBox("Player Profile")
         tl = QVBoxLayout(top)
         self.profile = make_label("", role="title")
+        self.streaks = make_label("", role="kpi")
         tl.addWidget(self.profile)
+        tl.addWidget(self.streaks)
         self.bar = QProgressBar()
         tl.addWidget(self.bar)
         lay.addWidget(top)
 
-        # Mini-game banner
-        sim = QGroupBox("Target Shooting Mini-Game")
+        # Mini-game launch bar
+        sim = QGroupBox("Play Mini-Games")
         sl = QHBoxLayout(sim)
-        sl.addWidget(make_label("Play target rounds to earn credit points and unlock deal vouchers.", role="muted"), 1)
-        play = make_button("Play Game (Next Milestone)", variant="secondary")
-        play.setEnabled(False)
-        sl.addWidget(play)
+        sl.addWidget(make_label("Earn points and unlock deal vouchers by beating streaks!", role="muted"), 1)
+        sl.addWidget(make_button("Play Standn't", self.play_standnt))
+        sl.addWidget(make_button("Play Bucket List", self.play_bucket_list, variant="success"))
         lay.addWidget(sim)
 
-        # Vouchers & Game History side-by-side for easy reading
+        # Vouchers & Game History side-by-side
         tables_row = QHBoxLayout()
         tables_row.setSpacing(12)
 
@@ -188,15 +192,34 @@ class CustomerGameTab(QWidget):
 
         lay.addLayout(tables_row, 1)
 
+    def play_standnt(self):
+        if StandntDialog(self.customer_id, self).exec() == StandntDialog.DialogCode.Accepted:
+            if self.on_game_finished:
+                self.on_game_finished()
+            else:
+                self.refresh()
+
+    def play_bucket_list(self):
+        if BucketListDialog(self.customer_id, self).exec() == BucketListDialog.DialogCode.Accepted:
+            if self.on_game_finished:
+                self.on_game_finished()
+            else:
+                self.refresh()
+
     def refresh(self):
         conn = db.connect()
         p = db.customer_profile(conn, self.customer_id)
         if not p:
             conn.close()
             return
+        streaks = db.customer_streaks(conn, self.customer_id)
         self.profile.setText(
             f"{p['FullName']}  |  Rank: {p['TierName']} (Tier {p['TierID']})  |  "
             f"Wallet: {p['CreditWalletBalance']:,} pts  |  Lifetime: {p['LifetimePoints']:,} pts"
+        )
+        self.streaks.setText(
+            f"Longest Standn't Survival: {streaks['standnt']}s   |   "
+            f"Best Bucket List Streak: {streaks['bucket_list']}"
         )
         nt = db.next_tier(conn, p["LifetimePoints"])
         if nt:
@@ -219,9 +242,10 @@ class CustomerGameTab(QWidget):
         )
         fill_table(
             self.hist,
-            ["Date", "Hits / Shots", "Streak", "Points", "Deal Unlocked"],
+            ["Game", "Date", "Hits / Shots", "Streak", "Points", "Deal Unlocked"],
             [
                 (
+                    h["GameName"],
                     h["PlayedAt"][:16],
                     f"{h['TargetsHit']} / {h['TotalShots']}",
                     h["MaxKillstreak"],
@@ -230,6 +254,60 @@ class CustomerGameTab(QWidget):
                 )
                 for h in db.session_history(conn, self.customer_id)
             ],
-            stretch_cols=(4,),
+            stretch_cols=(5,),
         )
         conn.close()
+
+
+class CustomerOrdersTab(QWidget):
+    """Customer's active and past order history."""
+
+    def __init__(self, customer_id):
+        super().__init__()
+        self.customer_id = customer_id
+
+        lay = QVBoxLayout(self)
+        box = QGroupBox("My Orders")
+        gl = QVBoxLayout(box)
+        self.summary = make_label("", role="kpi")
+        gl.addWidget(self.summary)
+
+        self.grid = QTableWidget()
+        gl.addWidget(self.grid)
+        lay.addWidget(box)
+
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.refresh)
+        self.timer.start(5000)
+
+    def refresh(self):
+        conn = db.connect()
+        orders = db.customer_orders(conn, self.customer_id)
+        conn.close()
+
+        fill_table(
+            self.grid,
+            ["Order ID", "Date / Time", "Type", "Items", "Total Paid", "Status"],
+            [
+                (
+                    o["OrderID"],
+                    o["OrderTimestamp"][:16],
+                    f"Table {o['TableNumber']}" if o["OrderType"] == "Dine-In" else "Takeaway",
+                    o["ItemsSummary"],
+                    money(o["NetPayableFiat"]),
+                    o["KitchenStatus"],
+                )
+                for o in orders
+            ],
+            stretch_cols=(3,),
+        )
+        active = 0
+        for i, o in enumerate(orders):
+            st = o["KitchenStatus"]
+            if st != "Served":
+                active += 1
+            if st == "Ready for Pickup":
+                color_table_row(self.grid, i, "#5cf28e")
+            elif st == "In Preparation":
+                color_table_row(self.grid, i, "#ffb347")
+        self.summary.setText(f"{len(orders)} total order(s)   |   {active} currently in progress")

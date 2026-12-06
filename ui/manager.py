@@ -629,11 +629,12 @@ class ManagerGameDealsTab(QWidget):
         conn.close()
         fill_table(
             self.sess_table,
-            ["Session", "Customer", "Rank", "Date", "Hits / Shots", "Accuracy", "Streak", "Points", "Deal"],
+            ["Session", "Customer", "Game", "Rank", "Date", "Hits / Shots", "Accuracy", "Streak", "Points", "Deal"],
             [
                 (
                     s["SessionID"],
                     s["FullName"],
+                    s["GameName"],
                     s["TierName"],
                     s["PlayedAt"][:16],
                     f"{s['TargetsHit']} / {s['TotalShots']}",
@@ -644,7 +645,7 @@ class ManagerGameDealsTab(QWidget):
                 )
                 for s in self.sessions_list
             ],
-            stretch_cols=(1, 8),
+            stretch_cols=(1, 9),
         )
 
     def on_select_session(self):
