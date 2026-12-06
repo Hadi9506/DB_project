@@ -255,14 +255,14 @@ class MenuTab(QWidget):
         self.pts.setSuffix(" pts")
         self.streak = QSpinBox()
         self.streak.setRange(0, 100)
-        self.streak.setSuffix(" kills (0 = none)")
+        self.streak.setSuffix(" target (0 = none)")
 
         f.addRow("Item Name:", self.name)
         f.addRow("Category:", self.cat)
         f.addRow("Prep Time:", self.prep)
         f.addRow("Price ($):", self.fiat)
         f.addRow("Points Cost:", self.pts)
-        f.addRow("Killstreak Unlock:", self.streak)
+        f.addRow("Score / Record Target:", self.streak)
         il.addLayout(f)
         il.addWidget(make_button("Save Item", self.on_save))
         il.addStretch()
@@ -279,7 +279,7 @@ class MenuTab(QWidget):
         conn.close()
         fill_table(
             self.grid,
-            ["ID", "Item", "Category", "Price", "Points", "Prep", "Streak", "Archived"],
+            ["ID", "Item", "Category", "Price", "Points", "Prep", "Record Target", "Archived"],
             [
                 (
                     i["ItemID"],
@@ -288,7 +288,7 @@ class MenuTab(QWidget):
                     money(i["FiatPrice"]),
                     f"{i['PointPrice']:,}",
                     f"{i['PrepTimeMinutes']}m",
-                    f"{i['DirectKillstreakRule']} kills" if i["DirectKillstreakRule"] else "-",
+                    f"{i['DirectKillstreakRule']}" if i["DirectKillstreakRule"] else "-",
                     "Yes" if i["IsArchived"] else "",
                 )
                 for i in self.items
@@ -462,15 +462,16 @@ class ManagerGameDealsTab(QWidget):
         sf = QFormLayout(box)
         sf.setSpacing(10)
         self.lbl_sess_id = make_label("Select a session", role="muted")
-        self.sp_shots = QSpinBox(); self.sp_shots.setRange(1, 500)
-        self.sp_hits = QSpinBox(); self.sp_hits.setRange(0, 500)
-        self.sp_streak = QSpinBox(); self.sp_streak.setRange(0, 500)
+        self.cb_sess_game = QComboBox()
+        self.cb_sess_game.addItems(["Standn't", "Bucket List"])
+        self.sp_time = QDoubleSpinBox(); self.sp_time.setRange(0, 60.0); self.sp_time.setDecimals(1); self.sp_time.setSuffix(" s")
+        self.sp_hoops = QSpinBox(); self.sp_hoops.setRange(0, 200)
         self.sp_pts = QSpinBox(); self.sp_pts.setRange(0, 50000)
         self.cb_sess_deal = QComboBox()
         sf.addRow("Session:", self.lbl_sess_id)
-        sf.addRow("Total Shots:", self.sp_shots)
-        sf.addRow("Targets Hit:", self.sp_hits)
-        sf.addRow("Max Streak:", self.sp_streak)
+        sf.addRow("Game:", self.cb_sess_game)
+        sf.addRow("Survival Time (s):", self.sp_time)
+        sf.addRow("Hoops Scored:", self.sp_hoops)
         sf.addRow("Points Earned:", self.sp_pts)
         sf.addRow("Unlocked Deal:", self.cb_sess_deal)
         sf.addRow(make_button("Update Session", self.save_session))
@@ -502,7 +503,7 @@ class ManagerGameDealsTab(QWidget):
         df.addRow("Deal Name:", self.ed_deal_name)
         df.addRow("Deal Type:", self.cb_deal_type)
         df.addRow("Min Rank Required:", self.cb_req_tier)
-        df.addRow("Killstreak Trigger:", self.sp_deal_streak)
+        df.addRow("Score / Record Target:", self.sp_deal_streak)
         df.addRow("Discount (%):", self.sp_deal_disc)
         df.addRow("Free Item:", self.cb_free_item)
         df.addRow("Expires:", self.ed_deal_exp)
@@ -586,7 +587,7 @@ class ManagerGameDealsTab(QWidget):
 
         fill_table(
             self.deals_table,
-            ["ID", "Deal Name", "Type", "Min Rank", "Streak", "Reward", "Expires"],
+            ["ID", "Deal Name", "Type", "Min Rank", "Record Target", "Reward", "Expires"],
             [
                 (
                     d["DealID"],
@@ -629,7 +630,7 @@ class ManagerGameDealsTab(QWidget):
         conn.close()
         fill_table(
             self.sess_table,
-            ["Session", "Customer", "Game", "Rank", "Date", "Hits / Shots", "Accuracy", "Streak", "Points", "Deal"],
+            ["Session", "Customer", "Game", "Rank", "Date", "Survival Time (s)", "Hoops Scored", "Points Earned", "Deal Unlocked"],
             [
                 (
                     s["SessionID"],
@@ -637,15 +638,14 @@ class ManagerGameDealsTab(QWidget):
                     s["GameName"],
                     s["TierName"],
                     s["PlayedAt"][:16],
-                    f"{s['TargetsHit']} / {s['TotalShots']}",
-                    f"{s['AccuracyPct']:.1f}%",
-                    s["MaxKillstreak"],
-                    f"{s['PointsEarned']} pts",
+                    f"{s['SurvivalTimeSec']:.1f}s" if s["GameName"] == "Standn't" else "-",
+                    s["HoopsScored"] if s["GameName"] == "Bucket List" else "-",
+                    f"{s['PointsEarned']:,} pts",
                     s["DealName"] or "-",
                 )
                 for s in self.sessions_list
             ],
-            stretch_cols=(1, 9),
+            stretch_cols=(1, 8),
         )
 
     def on_select_session(self):
@@ -654,9 +654,9 @@ class ManagerGameDealsTab(QWidget):
             s = self.sessions_list[r]
             self.cur_session_id = s["SessionID"]
             self.lbl_sess_id.setText(f"{s['SessionID']} ({s['FullName']})")
-            self.sp_shots.setValue(s["TotalShots"])
-            self.sp_hits.setValue(s["TargetsHit"])
-            self.sp_streak.setValue(s["MaxKillstreak"])
+            self.cb_sess_game.setCurrentText(s["GameName"])
+            self.sp_time.setValue(float(s["SurvivalTimeSec"]))
+            self.sp_hoops.setValue(int(s["HoopsScored"]))
             self.sp_pts.setValue(s["PointsEarned"])
             self.cb_sess_deal.setCurrentIndex(max(0, self.cb_sess_deal.findData(s["UnlockedDealID"])))
 
@@ -667,8 +667,9 @@ class ManagerGameDealsTab(QWidget):
         conn = db.connect()
         try:
             db.update_game_session(
-                conn, self.cur_session_id, self.sp_shots.value(), self.sp_hits.value(),
-                self.sp_streak.value(), self.sp_pts.value(), self.cb_sess_deal.currentData(),
+                conn, self.cur_session_id, self.cb_sess_game.currentText(),
+                self.sp_time.value(), self.sp_hoops.value(),
+                self.sp_pts.value(), self.cb_sess_deal.currentData(),
             )
         except Exception as e:
             QMessageBox.warning(self, "Update Failed", str(e))

@@ -84,7 +84,7 @@ class CustomerOrderTab(QWidget):
         self.items = [i for i in all_items if cat == "All Categories" or i["Category"] == cat]
         fill_table(
             self.grid,
-            ["Item", "Category", "Price", "Points", "Prep", "Streak Unlock"],
+            ["Item", "Category", "Price", "Points", "Prep", "Record Target"],
             [
                 (
                     i["ItemName"],
@@ -92,7 +92,7 @@ class CustomerOrderTab(QWidget):
                     money(i["FiatPrice"]),
                     f"{i['PointPrice']:,} pts",
                     f"{i['PrepTimeMinutes']}m",
-                    f"{i['DirectKillstreakRule']} kills" if i["DirectKillstreakRule"] else "-",
+                    f"{i['DirectKillstreakRule']}" if i["DirectKillstreakRule"] else "-",
                 )
                 for i in self.items
             ],
@@ -159,9 +159,9 @@ class CustomerGameTab(QWidget):
         top = QGroupBox("Player Profile")
         tl = QVBoxLayout(top)
         self.profile = make_label("", role="title")
-        self.streaks = make_label("", role="kpi")
+        self.records = make_label("", role="kpi")
         tl.addWidget(self.profile)
-        tl.addWidget(self.streaks)
+        tl.addWidget(self.records)
         self.bar = QProgressBar()
         tl.addWidget(self.bar)
         lay.addWidget(top)
@@ -169,7 +169,7 @@ class CustomerGameTab(QWidget):
         # Mini-game launch bar
         sim = QGroupBox("Play Mini-Games")
         sl = QHBoxLayout(sim)
-        sl.addWidget(make_label("Earn points and unlock deal vouchers by beating streaks!", role="muted"), 1)
+        sl.addWidget(make_label("Play Standn't or Bucket List to earn points and unlock deal vouchers!", role="muted"), 1)
         sl.addWidget(make_button("Play Standn't", self.play_standnt))
         sl.addWidget(make_button("Play Bucket List", self.play_bucket_list, variant="success"))
         lay.addWidget(sim)
@@ -212,14 +212,14 @@ class CustomerGameTab(QWidget):
         if not p:
             conn.close()
             return
-        streaks = db.customer_streaks(conn, self.customer_id)
+        records = db.customer_records(conn, self.customer_id)
         self.profile.setText(
             f"{p['FullName']}  |  Rank: {p['TierName']} (Tier {p['TierID']})  |  "
             f"Wallet: {p['CreditWalletBalance']:,} pts  |  Lifetime: {p['LifetimePoints']:,} pts"
         )
-        self.streaks.setText(
-            f"Longest Standn't Survival: {streaks['standnt']}s   |   "
-            f"Best Bucket List Streak: {streaks['bucket_list']}"
+        self.records.setText(
+            f"Max Time Record (Standn't): {records['max_time']:.1f}s   |   "
+            f"Max Hoops in One Try (Bucket List): {records['max_hoops']} hoops"
         )
         nt = db.next_tier(conn, p["LifetimePoints"])
         if nt:
@@ -242,19 +242,18 @@ class CustomerGameTab(QWidget):
         )
         fill_table(
             self.hist,
-            ["Game", "Date", "Hits / Shots", "Streak", "Points", "Deal Unlocked"],
+            ["Date", "Game", "Result", "Points Earned", "Deal Unlocked"],
             [
                 (
-                    h["GameName"],
                     h["PlayedAt"][:16],
-                    f"{h['TargetsHit']} / {h['TotalShots']}",
-                    h["MaxKillstreak"],
-                    f"{h['PointsEarned']} pts",
+                    h["GameName"],
+                    f"{h['SurvivalTimeSec']:.1f}s survived" if h["GameName"] == "Standn't" else f"{h['HoopsScored']} hoops",
+                    f"{h['PointsEarned']:,} pts",
                     h["DealName"] or "-",
                 )
                 for h in db.session_history(conn, self.customer_id)
             ],
-            stretch_cols=(5,),
+            stretch_cols=(2, 4),
         )
         conn.close()
 

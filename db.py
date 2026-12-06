@@ -11,7 +11,7 @@ SCHEMA_PATH = os.path.join(HERE, "database.sql")
 
 KITCHEN_FLOW = ["Received", "In Preparation", "Ready for Pickup", "Served"]
 
-SCHEMA_VERSION = 3            # must match PRAGMA user_version in database.sql
+SCHEMA_VERSION = 4            # must match PRAGMA user_version in database.sql
 PBKDF2_ITERS = 200_000
 MIN_PASSWORD_LEN = 8
 ACCESS_ROLE = {"Cashier": "POS", "Chef": "Kitchen", "Manager": "Admin"}   # Employee.Designation -> AccessRole
@@ -190,12 +190,12 @@ def _seed(conn):
 
     _seed_options(conn)
 
-    # PromoDeals with distinct RequiredTierID to demonstrate Rank-Based Voucher Eligibility
+    # PromoDeals with distinct RequiredTierID (KillstreakTrigger acts as Record Target: seconds in Standn't or hoops in Bucket List)
     many("""INSERT INTO PromoDeal (DealID,DealName,DealType,RequiredTierID,KillstreakTrigger,PointsCost,DiscountValue,FreeMenuItemID,ExpirationDate)
             VALUES (?,?,?,?,?,?,?,?,?)""", [
         ("DL-01", "Free Chicken Burger Deal", "FreeItem", 3, 20, 0, None, "ITM-101", "2026-12-31"),
-        ("DL-02", "10% Off Total Order", "PercentOff", 2, 8, 0, 10, None, "2026-12-31"),
-        ("DL-03", "Free Pepsi (250 ml) Voucher", "FreeItem", 1, 15, 0, None, "ITM-111", "2026-12-31"),
+        ("DL-02", "10% Off Total Order", "PercentOff", 2, 12, 0, 10, None, "2026-12-31"),
+        ("DL-03", "Free Pepsi (250 ml) Voucher", "FreeItem", 1, 8, 0, None, "ITM-111", "2026-12-31"),
         ("DL-04", "Elite 25% Off VIP Deal", "PercentOff", 4, 25, 0, 25, None, "2026-12-31"),
     ])
 
@@ -208,14 +208,14 @@ def _seed(conn):
     ])
 
     many("""INSERT INTO GameSession
-            (SessionID,CustomerID,GameName,PlayedAt,TotalShots,TargetsHit,AccuracyPct,MaxKillstreak,PointsEarned,UnlockedDealID)
-            VALUES (?,?,?,?,?,?,?,?,?,?)""", [
-        ("GS-850", "CUST-10047", "Bucket List", "2026-09-10 14:15:00", 15, 10, 66.67, 4, 120, None),
-        ("GS-871", "CUST-10047", "Standn't", "2026-09-11 20:10:00", 60, 20, 33.33, 20, 700, "DL-01"),
-        ("GS-884", "CUST-10047", "Bucket List", "2026-09-12 17:45:00", 18, 14, 77.78, 8, 210, "DL-02"),
-        ("GS-901", "CUST-10047", "Bucket List", "2026-09-12 18:20:00", 25, 22, 88.00, 15, 450, "DL-03"),
-        ("GS-902", "CUST-10003", "Bucket List", "2026-09-13 19:00:00", 30, 27, 90.00, 16, 520, "DL-03"),
-        ("GS-903", "CUST-10381", "Standn't", "2026-09-13 21:30:00", 60, 12, 20.00, 12, 150, None)
+            (SessionID,CustomerID,GameName,PlayedAt,SurvivalTimeSec,HoopsScored,PointsEarned,UnlockedDealID)
+            VALUES (?,?,?,?,?,?,?,?)""", [
+        ("GS-850", "CUST-10047", "Bucket List", "2026-09-10 14:15:00", 0.0, 6, 180, None),
+        ("GS-871", "CUST-10047", "Standn't", "2026-09-11 20:10:00", 38.5, 0, 462, "DL-01"),
+        ("GS-884", "CUST-10047", "Bucket List", "2026-09-12 17:45:00", 0.0, 12, 420, "DL-02"),
+        ("GS-901", "CUST-10047", "Bucket List", "2026-09-12 18:20:00", 0.0, 10, 340, "DL-03"),
+        ("GS-902", "CUST-10003", "Standn't", "2026-09-13 19:00:00", 52.0, 0, 780, "DL-03"),
+        ("GS-903", "CUST-10381", "Standn't", "2026-09-13 21:30:00", 14.5, 0, 160, None),
     ])
 
     many("INSERT INTO CustomerVoucher VALUES (?,?,?,?,?,?,?)", [
@@ -299,8 +299,7 @@ def next_tier(conn, lifetime):
 
 def session_history(conn, cid=None):
     q = """SELECT g.SessionID, g.CustomerID, c.FullName, t.TierName, g.GameName, g.PlayedAt,
-                  g.TotalShots, g.TargetsHit, g.AccuracyPct, g.MaxKillstreak,
-                  g.PointsEarned, g.UnlockedDealID, p.DealName
+                  g.SurvivalTimeSec, g.HoopsScored, g.PointsEarned, g.UnlockedDealID, p.DealName
            FROM GameSession g
            JOIN Customer c ON c.CustomerID = g.CustomerID
            JOIN PlayerTier t ON t.TierID = c.TierID
@@ -310,29 +309,31 @@ def session_history(conn, cid=None):
     return conn.execute(q + " ORDER BY g.PlayedAt DESC").fetchall()
 
 
-def customer_streaks(conn, cid):
-    """Best streaks per mini-game: longest Standn't survival time (sec) and best Bucket List streak."""
-    rows = conn.execute(
-        """SELECT GameName, COALESCE(MAX(MaxKillstreak), 0) AS Best
-           FROM GameSession WHERE CustomerID=? GROUP BY GameName""",
+def customer_records(conn, cid):
+    """Personal bests: Max Time Record (Standn't) and Max Hoops in One Try (Bucket List)."""
+    row = conn.execute(
+        """SELECT COALESCE(MAX(CASE WHEN GameName='Standn''t' THEN SurvivalTimeSec END), 0.0) AS max_time,
+                  COALESCE(MAX(CASE WHEN GameName='Bucket List' THEN HoopsScored END), 0) AS max_hoops
+           FROM GameSession WHERE CustomerID=?""",
         (cid,),
-    ).fetchall()
-    by_game = {r["GameName"]: int(r["Best"]) for r in rows}
+    ).fetchone()
     return {
-        "standnt": by_game.get("Standn't", 0),
-        "bucket_list": by_game.get("Bucket List", 0),
+        "max_time": round(float(row["max_time"]), 1),
+        "max_hoops": int(row["max_hoops"]),
     }
 
 
-def record_game_session(conn, customer_id, game_name, total_shots, targets_hit, max_streak, base_points):
+customer_streaks = customer_records
+
+
+def record_game_session(conn, customer_id, game_name, survival_time_sec, hoops_scored, base_points):
     """Record a completed mini-game session, award multiplied points, promote tier, and mint eligible voucher."""
-    total_shots = int(total_shots)
-    targets_hit = int(targets_hit)
-    max_streak = max(0, int(max_streak))
+    if game_name not in ("Standn't", "Bucket List"):
+        raise ValueError("GameName must be 'Standn't' or 'Bucket List'.")
+    survival_time_sec = round(max(0.0, float(survival_time_sec)), 1)
+    hoops_scored = max(0, int(hoops_scored))
     base_points = max(0, int(base_points))
-    if total_shots < 0 or targets_hit < 0 or targets_hit > total_shots:
-        raise ValueError("Invalid game shot/hit counts.")
-    acc = round((targets_hit / total_shots) * 100.0, 2) if total_shots > 0 else 0.0
+    record_metric = survival_time_sec if game_name == "Standn't" else hoops_scored
 
     conn.execute("BEGIN IMMEDIATE")
     try:
@@ -374,7 +375,7 @@ def record_game_session(conn, customer_id, game_name, total_shots, targets_hit, 
                  AND KillstreakTrigger <= ?
                ORDER BY RequiredTierID DESC, KillstreakTrigger DESC
                LIMIT 1""",
-            (new_tier_id, max_streak),
+            (new_tier_id, record_metric),
         ).fetchone()
 
         n = conn.execute(
@@ -386,11 +387,9 @@ def record_game_session(conn, customer_id, game_name, total_shots, targets_hit, 
 
         conn.execute(
             """INSERT INTO GameSession
-               (SessionID,CustomerID,GameName,PlayedAt,TotalShots,TargetsHit,AccuracyPct,
-                MaxKillstreak,PointsEarned,UnlockedDealID)
-               VALUES (?,?,?,?,?,?,?,?,?,?)""",
-            (session_id, customer_id, game_name, now_ts, total_shots, targets_hit, acc,
-             max_streak, points_earned, deal_id),
+               (SessionID,CustomerID,GameName,PlayedAt,SurvivalTimeSec,HoopsScored,PointsEarned,UnlockedDealID)
+               VALUES (?,?,?,?,?,?,?,?)""",
+            (session_id, customer_id, game_name, now_ts, survival_time_sec, hoops_scored, points_earned, deal_id),
         )
 
         voucher_id = None
@@ -410,7 +409,8 @@ def record_game_session(conn, customer_id, game_name, total_shots, targets_hit, 
         return {
             "session_id": session_id,
             "game_name": game_name,
-            "accuracy_pct": acc,
+            "survival_time_sec": survival_time_sec,
+            "hoops_scored": hoops_scored,
             "multiplier": mult,
             "points_earned": points_earned,
             "new_wallet": new_wallet,
@@ -427,10 +427,12 @@ def record_game_session(conn, customer_id, game_name, total_shots, targets_hit, 
         raise
 
 
-def update_game_session(conn, session_id, shots, hits, streak, points, deal_id):
-    if hits > shots:
-        raise ValueError("TargetsHit cannot exceed TotalShots.")
-    acc = round((hits / shots) * 100.0, 2) if shots > 0 else 0.0
+def update_game_session(conn, session_id, game_name, survival_time_sec, hoops_scored, points, deal_id):
+    if game_name not in ("Standn't", "Bucket List"):
+        raise ValueError("GameName must be 'Standn't' or 'Bucket List'.")
+    survival_time_sec = round(max(0.0, float(survival_time_sec)), 1)
+    hoops_scored = max(0, int(hoops_scored))
+    points = max(0, int(points))
     old = conn.execute("SELECT * FROM GameSession WHERE SessionID=?", (session_id,)).fetchone()
     if not old:
         raise ValueError("Session not found.")
@@ -439,9 +441,9 @@ def update_game_session(conn, session_id, shots, hits, streak, points, deal_id):
     try:
         conn.execute(
             """UPDATE GameSession
-               SET TotalShots=?, TargetsHit=?, AccuracyPct=?, MaxKillstreak=?, PointsEarned=?, UnlockedDealID=?
+               SET GameName=?, SurvivalTimeSec=?, HoopsScored=?, PointsEarned=?, UnlockedDealID=?
                WHERE SessionID=?""",
-            (shots, hits, acc, streak, points, deal_id or None, session_id)
+            (game_name, survival_time_sec, hoops_scored, points, deal_id or None, session_id)
         )
         if diff_pts != 0:
             conn.execute(
