@@ -378,10 +378,19 @@ def record_game_session(conn, customer_id, game_name, survival_time_sec, hoops_s
             (new_tier_id, record_metric),
         ).fetchone()
 
-        n = conn.execute(
-            "SELECT COALESCE(MAX(CAST(SUBSTR(SessionID,4) AS INTEGER)),900)+1 FROM GameSession"
+        max_gs = conn.execute(
+            """SELECT COALESCE(MAX(num), 900) FROM (
+                   SELECT CAST(SUBSTR(SessionID, 4) AS INTEGER) AS num FROM GameSession
+                   UNION ALL
+                   SELECT CAST(SUBSTR(SourceSessionID, 4) AS INTEGER) AS num FROM CustomerVoucher WHERE SourceSessionID IS NOT NULL
+               )"""
         ).fetchone()[0]
+        n = int(max_gs or 900) + 1
         session_id = f"GS-{n}"
+        while conn.execute("SELECT 1 FROM GameSession WHERE SessionID=? UNION ALL SELECT 1 FROM CustomerVoucher WHERE SourceSessionID=?", (session_id, session_id)).fetchone():
+            n += 1
+            session_id = f"GS-{n}"
+
         now_ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         deal_id = deal["DealID"] if deal else None
 
@@ -394,16 +403,26 @@ def record_game_session(conn, customer_id, game_name, survival_time_sec, hoops_s
 
         voucher_id = None
         if deal:
-            vn = conn.execute(
-                "SELECT COALESCE(MAX(CAST(SUBSTR(VoucherID,5) AS INTEGER)),300)+1 FROM CustomerVoucher"
-            ).fetchone()[0]
-            voucher_id = f"VCH-{vn}"
-            conn.execute(
-                """INSERT INTO CustomerVoucher
-                   (VoucherID,CustomerID,DealID,SourceSessionID,IssuedAt,ExpiresAt,VoucherStatus)
-                   VALUES (?,?,?,?,?,?, 'Active')""",
-                (voucher_id, customer_id, deal_id, session_id, now_ts, deal["ExpirationDate"]),
-            )
+            existing_v = conn.execute(
+                "SELECT VoucherID FROM CustomerVoucher WHERE SourceSessionID=?",
+                (session_id,),
+            ).fetchone()
+            if existing_v:
+                voucher_id = existing_v[0]
+            else:
+                vn = conn.execute(
+                    "SELECT COALESCE(MAX(CAST(SUBSTR(VoucherID,5) AS INTEGER)),300)+1 FROM CustomerVoucher"
+                ).fetchone()[0]
+                voucher_id = f"VCH-{vn}"
+                while conn.execute("SELECT 1 FROM CustomerVoucher WHERE VoucherID=?", (voucher_id,)).fetchone():
+                    vn += 1
+                    voucher_id = f"VCH-{vn}"
+                conn.execute(
+                    """INSERT OR IGNORE INTO CustomerVoucher
+                       (VoucherID,CustomerID,DealID,SourceSessionID,IssuedAt,ExpiresAt,VoucherStatus)
+                       VALUES (?,?,?,?,?,?, 'Active')""",
+                    (voucher_id, customer_id, deal_id, session_id, now_ts, deal["ExpirationDate"]),
+                )
 
         conn.execute("COMMIT")
         return {
