@@ -1,0 +1,1 @@
+"""TargetBites simplified UI package."""

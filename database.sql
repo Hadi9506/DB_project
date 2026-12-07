@@ -1,5 +1,5 @@
 PRAGMA foreign_keys = ON;
-PRAGMA user_version = 2;   -- schema version checked by db.ensure_db()
+PRAGMA user_version = 4;   -- schema version checked by db.ensure_db()
 
 CREATE TABLE PlayerTier (
     TierID INTEGER PRIMARY KEY,
@@ -67,14 +67,12 @@ CREATE TABLE PromoDeal (
 CREATE TABLE GameSession (
     SessionID TEXT PRIMARY KEY,
     CustomerID TEXT NOT NULL REFERENCES Customer(CustomerID) ON DELETE RESTRICT,
+    GameName TEXT NOT NULL CHECK (GameName IN ('Standn''t','Bucket List')),
     PlayedAt TEXT NOT NULL,
-    TotalShots INTEGER NOT NULL,
-    TargetsHit INTEGER NOT NULL,
-    AccuracyPct REAL NOT NULL,
-    MaxKillstreak INTEGER NOT NULL,
-    PointsEarned INTEGER NOT NULL,
-    UnlockedDealID TEXT REFERENCES PromoDeal(DealID),
-    CHECK (TargetsHit <= TotalShots)
+    SurvivalTimeSec REAL NOT NULL DEFAULT 0 CHECK (SurvivalTimeSec >= 0),
+    HoopsScored INTEGER NOT NULL DEFAULT 0 CHECK (HoopsScored >= 0),
+    PointsEarned INTEGER NOT NULL CHECK (PointsEarned >= 0),
+    UnlockedDealID TEXT REFERENCES PromoDeal(DealID)
 );
 
 CREATE TABLE CustomerVoucher (
